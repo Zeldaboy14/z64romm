@@ -1,0 +1,180 @@
+.desc title "General Sfx"
+.desc author "Koji Kondo"
+.desc type "program"
+
+# Majora's Mask sequence 0 (sound effects), from the MM debug ROM.
+# Built with z64rom_mm seqas: .mm turns on the MM commands (z64rom also passes --mm for MM projects).
+# Labels keep the vanilla offset (chan_04CE = 0x04CE in the original sequence) so they can be
+# compared with the dump; sfx table entries are commented with their index in the bank.
+.mm
+.usefont 1
+.usefont 0
+
+.sequence sequence_start
+mutebhv 96
+mutescale 0
+vol 127
+tempo 120
+initchan 0x0FFF
+ldchan 0, channel_player0
+ldchan 1, channel_player1
+ldchan 2, channel_player2
+ldchan 3, channel_item0
+ldchan 4, channel_item1
+ldchan 5, channel_env0
+ldchan 6, channel_env1
+ldchan 7, channel_env2
+ldchan 8, channel_enemy0
+ldchan 9, channel_enemy1
+ldchan 10, channel_enemy2
+ldchan 11, channel_system0
+ldchan 12, channel_system1
+ldchan 13, channel_ocarina
+ldchan 14, channel_voice0
+ldchan 15, channel_voice1
+
+.sequence seq_loop
+delay 32720
+rjump seq_loop
+
+.channel delay
+stseq 0, chan_0044+1
+
+.channel chan_0044
+loop 20
+rjump delay_iter
+
+.channel delay_varyingvol
+stseq 0, chan_004C+1
+
+.channel chan_004C
+loop 20
+call set_io_params
+
+.channel delay_iter
+delay1
+ldio 0
+stio 0
+sub 255
+rbeqz delay_skip
+rjump delay_interrupt
+
+.channel delay_skip
+loopend
+end
+
+.channel delay_interrupt
+ldio 0
+stio 0
+break
+break
+dellayer 0
+dellayer 1
+dellayer 2
+dellayer 3
+end
+
+.channel chan_0065
+delay1
+ldio 0
+stio 0
+sub 255
+end
+
+.channel setup_chan_common
+stio 3
+noshort
+mutebhv 32
+effects 128
+notepri 14
+rvrbidx 1
+end
+
+.channel start_playing_common
+dellayer 0
+dellayer 1
+ldi 0
+gain 0
+stio 1
+end
+
+.channel set_io_params
+ldio 2
+rbltz chan_0087
+stseq 0, chan_0085+1
+
+.channel chan_0085
+vol 127
+
+.channel chan_0087
+unk_A0 9
+rbltz chan_0097
+stseq 0, chan_0090+1
+
+.channel chan_0090
+pan 127
+ldi 255
+unk_A2 9
+
+.channel chan_0097
+unk_A0 8
+rbltz chan_00A2
+stseq 0, chan_00A0+1
+
+.channel chan_00A0
+reverb 127
+
+.channel chan_00A2
+unk_A0 13
+rbltz chan_00AD
+stseq 0, chan_00AB+1
+
+.channel chan_00AB
+unk_A4 0
+
+.channel chan_00AD
+unk_A0 11
+rbltz chan_00B8
+stseq 0, chan_00B6+1
+
+.channel chan_00B6
+filter 0
+
+.channel chan_00B8
+unk_A0 12
+stseq 0, chan_00BF+2
+
+.channel chan_00BF
+unkbb 16, 0x7FFF
+ldio 3
+unk_BE 0
+end
+
+.channel chan_00C7
+ldio 5
+and 128
+end
+
+# BANK_PLAYER
+.include "sfxbanks/player.mus.inc"
+
+# BANK_ITEM
+.include "sfxbanks/item.mus.inc"
+
+# BANK_ENV
+.include "sfxbanks/env.mus.inc"
+
+# BANK_ENEMY
+.include "sfxbanks/enemy.mus.inc"
+
+# BANK_SYSTEM
+.include "sfxbanks/system.mus.inc"
+
+# BANK_OCARINA
+.include "sfxbanks/ocarina.mus.inc"
+
+# BANK_VOICE
+.include "sfxbanks/voice.mus.inc"
+
+# envelopes shared by all banks
+.include "sfxbanks/envelopes.mus.inc"

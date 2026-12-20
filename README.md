@@ -4,6 +4,12 @@
 
 ### Read the documentation [here](https://github.com/z64utils/z64rom/wiki)!
 
+# WARNING
+
+MM support may be spotty, and is still experimental. It needs some finetuning before its fully considered ready. Refer to z64mm for the specific codebase.
+
+MM debug rom is the only current rom of MM supported at this moment in time. There are patchs to fix audio timing, disable visual debug stuff, and also set the game to run in 60hz.
+
 # Credits
 
 **Documentation:** <br>

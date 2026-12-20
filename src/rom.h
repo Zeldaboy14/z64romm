@@ -25,5 +25,8 @@ void Rom_DeleteUnusedContent(void);
 s32 Rom_Extract(Memfile* mem, struct RomFile rom, const char* name);
 void AudioOnly_Dump(struct Rom* rom);
 void AudioOnly_Build(struct Rom* rom);
+void Rom_PatchInit(bool mm);
+s32 Rom_PatchFile(Memfile* mem, const char* file);
+void Rom_PatchFree(void);
 
 #endif

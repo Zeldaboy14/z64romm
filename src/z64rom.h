@@ -15,6 +15,7 @@
 #include "yaz.h"
 #include "texture.h"
 #include "lang.h"
+#include "mm.h"
 
 /* available space:
  *
@@ -209,6 +210,8 @@ typedef struct Rom {
 	Memfile playerAnim;
 	
 	bool ootDebug;
+	u8   game; // GameId
+	s32  mmSeqNum; // MM: number of sequences of the build
 } Rom;
 
 typedef struct N64AudioInfo {
@@ -376,6 +379,10 @@ extern bool gForceCodeMake;
 extern Patch gPatch;
 extern char* gWaveSample[8];
 extern const N64AudioInfo gOoT_Sample[];
+extern const N64AudioInfo gMM_Sample[677];
+typedef struct { const char* name; const char* fmt; u16 w, h; } MMArchiveTex;
+typedef struct { u8 id; const char* folder; const MMArchiveTex* tex; u16 num; const char* lang; } MMArchive;
+extern const MMArchive gMM_Archive[13];
 extern const char* gOoT_Object[402];
 extern const char* gOoT_Actor[471];
 extern const char* gOoT_Effect[37];

@@ -1,0 +1,8 @@
+# SoundEffects (MM General_Sfx)
+bank_id         = [ 0x01, 0x00 ]
+# Sample Medium types [ram/unk/cart/ddrive]
+medium_type     = "cart"
+# Sequence Player types [sfx/fanfare/bgm/demo]
+sequence_player = "sfx"
+# [ allow_enemy_bgm/fanfare/fanfare_kamaro/restore/resume/resume_prev/skip_harp_intro/no_ambience]
+sequence_flags  = [ "allow_enemy_bgm", "fanfare" ]

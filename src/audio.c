@@ -2,6 +2,8 @@
 #include "tools.h"
 #include <ext_proc.h>
 
+#define AUDIO_IS_MM(rom) ((rom)->game == GAME_MM_DEBUG)
+
 char** sDumpBankFileTbl;
 s32 sDumpBankFileNum;
 SampleInfo* sDumpSampleTbl;
@@ -54,7 +56,12 @@ const char* sInstSectionNames[3] = {
 
 #define __Config_Sample(wow) \
 		Toml_SetVar(toml, x_fmt("%s.entry[%d]." wow "sample", variable, id), "0x%08X", ReadBE(sample->sampleAddr) + rom->offset.segment.smplRom + off); \
-		Toml_SetVar(toml, x_fmt("%s.entry[%d]." wow "tuning", variable, id), "%f", *f); \
+		Toml_SetVar(toml, x_fmt("%s.entry[%d]." wow "tuning", variable, id), "%.9f", *f); \
+		if (AUDIO_IS_MM(rom)) { \
+			Toml_SetVar(toml, x_fmt("%s.entry[%d]." wow "bitA", variable, id), "%d", (ReadBE(sample->data) >> 25) & 1); \
+			Toml_SetVar(toml, x_fmt("%s.entry[%d]." wow "tail_end", variable, id), "%d", \
+				ReadBE(((AdpcmLoop*)SegmentToVirtual(0x1, ReadBE(sample->loop)))->origSpls)); \
+		} \
 		if (sDumpBankFileNum < 0) { printf("\a\n"); exit(1); /* "go intentionally bonkers" */ } \
 		sDumpSampleTbl[sDumpSampleNum].tuning = *f; \
 		sDumpSampleTbl[sDumpSampleNum].data = sample->data; \
@@ -239,6 +246,59 @@ const char* sSeqFlagName[] = {
 	"no_ambience",
 };
 
+/* Majora's Mask uses the same flag bits with different meanings */
+const char* sSeqFlagNameMM[] = {
+	"allow_enemy_bgm",
+	"fanfare",
+	"fanfare_kamaro",
+	"restore",
+	"resume",
+	"resume_prev",
+	"skip_harp_intro",
+	"no_ambience",
+};
+
+static const char** Audio_SeqFlagNames(const Rom* rom) {
+	return AUDIO_IS_MM(rom) ? sSeqFlagNameMM : sSeqFlagName;
+}
+
+static const char* Audio_FontName(const Rom* rom, int i) {
+	if (g64.audioUnk) return "Unk";
+	if (AUDIO_IS_MM(rom)) return i < ArrCount(gMM_Soundfont) ? gMM_Soundfont[i] : "Unk";
+	return gOoT_Soundfont[i];
+}
+
+static const char* Audio_SeqName(const Rom* rom, int i) {
+	if (g64.audioUnk) return "Unk";
+	if (AUDIO_IS_MM(rom)) return i < ArrCount(gMM_Sequence) ? gMM_Sequence[i] : "Unk";
+	return gOoT_Sequence[i];
+}
+
+static const N64AudioInfo* Audio_SampleInfo(const Rom* rom, int i) {
+	return AUDIO_IS_MM(rom) ? &gMM_Sample[i] : &gOoT_Sample[i];
+}
+
+/* rom address (relative to the sample rom) of the sample bank a soundfont reads from */
+static u32 Audio_FontSampleBankAddr(const Rom* rom, AudioEntryHead* sampHead, int fontId, s32 bank) {
+	if (AUDIO_IS_MM(rom)) {
+		// MM: soundfont 40 reports bank 0 but reads bank 2 (decomp "fake_banks")
+		if (fontId == 40) bank = 2;
+		// entries of size 0 point to another entry (romAddr is the table index)
+		for (int n = 0; n < 4 && ReadBE(sampHead->entries[bank].size) == 0; n++)
+			bank = ReadBE(sampHead->entries[bank].romAddr);
+	}
+	
+	return ReadBE(sampHead->entries[bank].romAddr);
+}
+
+static u8* Audio_SeqFlagTable(const Rom* rom) {
+	if (AUDIO_IS_MM(rom))
+		return SegmentToVirtual(0x0, MM_DBG_SEQ_FLAGS);
+	if (g64.dump)
+		return SegmentToVirtual(0x0, 0xBA77F8);
+	return SegmentToVirtual(SEG_CODE, 0xBA77F8 - RELOC_CODE);
+}
+
 void Audio_InitDump() {
 	osAssert(sDumpBankFileTbl = new(char*[8192]));
 	osAssert(sDumpSampleTbl = new(SampleInfo[8192]));
@@ -322,14 +382,14 @@ void Audio_DumpSoundFont(Rom* rom, Memfile* dataFile, Memfile* config) {
 	s32 i = 0;
 	
 	for (; i < num; i++) {
-		const char* name = g64.audioUnk ? "Unk" : gOoT_Soundfont[i];
+		const char* name = Audio_FontName(rom, i);
 		char* path = fmt("rom/sound/soundfont/%s/", g64.vanilla);
 		info_prog(gLang.rom.target[LANG_FONT], i + 1, num);
 		
 		entry = &head->entries[i];
 		
 		bank = SegmentToVirtual(0x0, ReadBE(entry->romAddr) + rom->offset.segment.fontRom);
-		off = ReadBE(sampHead->entries[entry->audioTable1].romAddr);
+		off = Audio_FontSampleBankAddr(rom, sampHead, i, entry->audioTable1);
 		SegmentSet(0x1, bank);
 		
 		Toml toml = Toml_New();
@@ -381,7 +441,8 @@ void Audio_DumpSoundFont(Rom* rom, Memfile* dataFile, Memfile* config) {
 
 void Audio_DumpSequence(Rom* rom, Memfile* dataFile, Memfile* config) {
 	AudioEntryHead* head = SegmentToVirtual(0x0, rom->offset.table.seqTable);
-	u8* seqFlag = SegmentToVirtual(0x0, 0xBA77F8);
+	u8* seqFlag = Audio_SeqFlagTable(rom);
+	const char** flagName = Audio_SeqFlagNames(rom);
 	u8* seqFontTable;
 	u16* segFontOffTable;
 	AudioEntry* entry;
@@ -392,7 +453,7 @@ void Audio_DumpSequence(Rom* rom, Memfile* dataFile, Memfile* config) {
 	
 	Memfile_Null(config);
 	for (int i = 0; i < num; i++) {
-		const char* name = g64.audioUnk ? "Unk" :  gOoT_Sequence[i];
+		const char* name = Audio_SeqName(rom, i);
 		char* path = fmt("rom/sound/sequence/%s/0x%02X-%s/", g64.vanilla, i, name);
 		List bankList = List_New();
 		List flagList = List_New();
@@ -449,15 +510,15 @@ void Audio_DumpSequence(Rom* rom, Memfile* dataFile, Memfile* config) {
 		
 		for (s32 b = (1) << 0, n = 0; b < SEQFLAG_MAX; b = (b) << 1, n++) {
 			if (seqFlag[i] & b)
-				List_Add(&flagList, sSeqFlagName[n]);
+				List_Add(&flagList, flagName[n]);
 		}
 		
 		Ini_Fmt(config, "# [ ");
 		for (s32 e = 0; e < ArrCount(sSeqFlagName); e++) {
-			Ini_Fmt(config, "%s", sSeqFlagName[e]);
+			Ini_Fmt(config, "%s", flagName[e]);
 			
 			if (e + 1 < ArrCount(sSeqFlagName))
-				Ini_Fmt(config, "/", sSeqFlagName[e]);
+				Ini_Fmt(config, "/");
 		}
 		Ini_Fmt(config, "]\n");
 		
@@ -614,12 +675,15 @@ void Audio_DumpSampleTable(Rom* rom, Memfile* dataFile, Memfile* config) {
 		addr = sDumpSampleTbl[i].sampleAddr;
 	}
 	
+	if (AUDIO_IS_MM(rom) && !g64.audioUnk && smplInfoNum != ArrCount(gMM_Sample))
+		errr("MM audio: found %d samples, the name table has %d", smplInfoNum, (int)ArrCount(gMM_Sample));
+	
 	SampleDumpArg* arg = new(SampleDumpArg[smplInfoNum]);
 	
 	for (int i = 0; i < smplInfoNum; i++) {
 		arg[i].i = i;
 		arg[i].rom = rom;
-		arg[i].sample = &gOoT_Sample[i];
+		arg[i].sample = Audio_SampleInfo(rom, i);
 		arg[i].tbl = &smplInfoTbl[i];
 		arg[i].path = FreeList_Que(fmt("rom/sound/sample/%s/", g64.vanilla));
 		
@@ -651,7 +715,11 @@ void Audio_DumpSampleTable(Rom* rom, Memfile* dataFile, Memfile* config) {
 			if (g64.audioUnk)
 				name = x_fmt("Unk_%03d", i);
 			else
-				name = gOoT_Sample[i].dublicate == NULL ? gOoT_Sample[i].name : gOoT_Sample[i].dublicate->name;
+			{
+				const N64AudioInfo* si = Audio_SampleInfo(rom, i);
+				
+				name = si->dublicate == NULL ? si->name : si->dublicate->name;
+			}
 			
 			osLog("Rep [%s]", name);
 			strrep(config->data, x_fmt("0x%08X", smplInfoTbl[i].sampleAddr), x_fmt("\"%s\"", name));
@@ -661,7 +729,7 @@ void Audio_DumpSampleTable(Rom* rom, Memfile* dataFile, Memfile* config) {
 		Memfile_SaveStr(config, sDumpBankFileTbl[i]);
 	}
 	
-	if (!g64.audioUnk)
+	if (!g64.audioUnk && !AUDIO_IS_MM(rom))
 		Audio_PatchWavFiles(dataFile, config);
 	
 	delete(smplInfoTbl, arg);
@@ -692,7 +760,57 @@ static s32 Audio_LoadFile(Memfile* dataFile, char* file) {
 	return 0;
 }
 
+static void Audio_PatchHiLo(u8* hiInsn, u8* loInsn, u32 value) {
+	// keeps the original registers: lui rX, %hi(value) / addiu rY, rX, %lo(value)
+	u16 hi = (value + 0x8000) >> 16;
+	u16 lo = value & 0xFFFF;
+	
+	hiInsn[2] = hi >> 8; hiInsn[3] = hi;
+	loInsn[2] = lo >> 8; loInsn[3] = lo;
+}
+
+static void Audio_UpdateSegments_MM(Rom* rom) {
+	#define CODE_ROM(ram) ((u8*)rom->file.data + MM_DBG_CODE_VROM + ((ram) - MM_DBG_CODE_RAM))
+	Memfile* tbl[] = { &rom->mem.fontTbl, &rom->mem.seqFontTbl, &rom->mem.seqTbl, &rom->mem.sampleTbl };
+	u32 ram[4];
+	u32 pos = MM_DBG_AUDIO_TABLES_RAM;
+	
+	// tables go back into their original spot in code, packed and 16-aligned
+	for (int i = 0; i < 4; i++) {
+		pos = alignvar(pos, 16);
+		ram[i] = pos;
+		pos += tbl[i]->size;
+	}
+	
+	if (pos - MM_DBG_AUDIO_TABLES_RAM > MM_DBG_AUDIO_TABLES_SIZE || rom->mmSeqNum > MM_DBG_SEQ_FLAGS_NUM) {
+		// too big for code or more than 128 sequences: they go into lib_user (mm.c, MMCode_Finish)
+		MM_AudioTablesExt(tbl, rom->mmSeqNum);
+	} else {
+		memset(CODE_ROM(MM_DBG_AUDIO_TABLES_RAM), 0, MM_DBG_AUDIO_TABLES_SIZE);
+		for (int i = 0; i < 4; i++)
+			memcpy(CODE_ROM(ram[i]), tbl[i]->data, tbl[i]->size);
+		
+		// AudioLoad_Init: table pointers
+		Audio_PatchHiLo(CODE_ROM(0x801D10FC), CODE_ROM(0x801D110C), ram[2]); // gSequenceTable
+		Audio_PatchHiLo(CODE_ROM(0x801D1100), CODE_ROM(0x801D1110), ram[0]); // gSoundFontTable
+		Audio_PatchHiLo(CODE_ROM(0x801D1104), CODE_ROM(0x801D1114), ram[3]); // gSampleBankTable
+		Audio_PatchHiLo(CODE_ROM(0x801D1108), CODE_ROM(0x801D1118), ram[1]); // gSequenceFontTable
+	}
+	
+	// AudioLoad_Init: rom bases
+	Audio_PatchHiLo(CODE_ROM(0x801D1144), CODE_ROM(0x801D1148), rom->offset.segment.seqRom);  // Audioseq
+	Audio_PatchHiLo(CODE_ROM(0x801D1158), CODE_ROM(0x801D115C), rom->offset.segment.fontRom); // Audiobank
+	Audio_PatchHiLo(CODE_ROM(0x801D116C), CODE_ROM(0x801D1170), rom->offset.segment.smplRom); // Audiotable
+#undef CODE_ROM
+}
+
 void Audio_UpdateSegments(Rom* rom) {
+	if (AUDIO_IS_MM(rom)) {
+		Audio_UpdateSegments_MM(rom);
+		
+		return;
+	}
+	
 	#define RAM_CODE ((u32)0x8001CE60)
 	#define INST_ADDR(x, y) SegmentToVirtual(SEG_CODE, ((x) - RAM_CODE)), SegmentToVirtual(SEG_CODE, ((y) - RAM_CODE))
 	#define RAM_ADDR rom->code.seekPoint + 0x8001CE60
@@ -984,7 +1102,24 @@ static void SoundFont_Write_Adsr(Memfile* mem, Adsr* adsr, s32 num, u32* setPtr)
 		*setPtr = (uaddr_t)ptr - (uaddr_t)mem->data;
 }
 
-static void SoundFont_Write_Sample(s32 id, u32* setPtr, Memfile* memSample, Memfile* memBook, Memfile* memLoopBook, u32* sampleNum) {
+/* optional per-reference overrides written by the MM dump: "<entry>.bitA" and "<entry>.tail_end" */
+typedef struct {
+	s32 bitA;
+	s64 tailEnd;
+} SampleRefOverride;
+
+static SampleRefOverride SoundFont_ReadOverride(Toml* toml, const char* entry) {
+	SampleRefOverride ov = { -1, -1 };
+	
+	if (Toml_Var(toml, "%s.bitA", entry))
+		ov.bitA = Toml_GetInt(toml, "%s.bitA", entry);
+	if (Toml_Var(toml, "%s.tail_end", entry))
+		ov.tailEnd = (u32)Toml_GetInt(toml, "%s.tail_end", entry);
+	
+	return ov;
+}
+
+static void SoundFont_Write_Sample(s32 id, u32* setPtr, Memfile* memSample, Memfile* memBook, Memfile* memLoopBook, u32* sampleNum, SampleRefOverride ov) {
 	Sample smpl = { 0 };
 	u32 loop[4 + 8] = {};
 	u32 loopSize = sizeof(u32[4]);
@@ -995,6 +1130,15 @@ static void SoundFont_Write_Sample(s32 id, u32* setPtr, Memfile* memSample, Memf
 	smpl.sampleAddr = entry->segment;
 	smpl.data = entry->data;
 	memcpy(loop, &entry->config.loopStart, sizeof(u32[4]));
+	
+	if (ov.bitA >= 0) {
+		u32 d = ReadBE(smpl.data);
+		
+		d = (d & ~(1u << 25)) | ((u32)(ov.bitA & 1) << 25);
+		smpl.data = ReadBE(d);
+	}
+	if (ov.tailEnd >= 0)
+		loop[3] = ReadBE((u32)ov.tailEnd);
 	
 	if (entry->config.loopCount) {
 		if (!entry->loopBook.data) {
@@ -1110,7 +1254,8 @@ static void Font_BuildInstance(FontBuildInstance* this) {
 		
 		for (int k = 0; k < 3; k++)
 			SoundFont_Write_Sample(sampleIndex[k], &instrument.sound[k].sample,
-				&memSample, &memBook, &memLoopBook, &bankSampleNum);
+				&memSample, &memBook, &memLoopBook, &bankSampleNum,
+				SoundFont_ReadOverride(toml, x_fmt("inst.entry[%d].%s", j, sInstSectionNames[k])));
 		
 		SwapBE(memInst.seekPoint);
 		Memfile_Write(memBank, &memInst.seekPoint, sizeof(u32));
@@ -1145,7 +1290,8 @@ static void Font_BuildInstance(FontBuildInstance* this) {
 			sfx.tuning = sBuildSampleTbl[idx].tuninOverride;
 		SwapBE(sfx.swap32);
 		
-		SoundFont_Write_Sample(idx, &sfx.sample, &memSample, &memBook, &memLoopBook, &bankSampleNum);
+		SoundFont_Write_Sample(idx, &sfx.sample, &memSample, &memBook, &memLoopBook, &bankSampleNum,
+			SoundFont_ReadOverride(toml, x_fmt("sfx.entry[%d]", j)));
 		Memfile_Write(&memSfx, &sfx, sizeof(struct Sound));
 		
 		delete(prim);
@@ -1187,7 +1333,8 @@ static void Font_BuildInstance(FontBuildInstance* this) {
 		
 		SoundFont_Read_Adsr(toml, j, "drum", adsr, &adsrNum, fontFile);
 		SoundFont_Write_Adsr(&memEnv, adsr, adsrNum, &drum.envelope);
-		SoundFont_Write_Sample(SoundFont_SmplID(prim), &drum.sound.sample, &memSample, &memBook, &memLoopBook, &bankSampleNum);
+		SoundFont_Write_Sample(SoundFont_SmplID(prim), &drum.sound.sample, &memSample, &memBook, &memLoopBook, &bankSampleNum,
+			SoundFont_ReadOverride(toml, x_fmt("drum.entry[%d]", j)));
 		
 		Memfile_Write(&memDrum, &drum, sizeof(struct Drum));
 		Memfile_Align(&memDrum, 16);
@@ -1272,6 +1419,7 @@ static void Font_BuildInstance(FontBuildInstance* this) {
 	for (int j = 0; j < numSfx; j++) {
 		Sound* sound = memSfx.data;
 		
+		if (!sound[j].swap32 && !sound[j].sample) continue; // empty entry stays NULL
 		sound[j].sample += memBank->seekPoint;
 		SwapBE(sound[j].sample);
 	}
@@ -1326,7 +1474,7 @@ void Audio_BuildSoundFont(Rom* rom, Memfile* dataFile, Memfile* config) {
 	
 	if (shex(list.item[list.num - 1]) > 0x30)
 		errr(gLang.rom.err_target_full,
-			gLang.rom.target[LANG_FONT], shex(list.item[list.num - 1]), 0x30);
+			gLang.rom.target[LANG_FONT], 2, shex(list.item[list.num - 1]), 2, 0x30);
 	
 	AudioEntryHead sfHead = { .numEntries = list.num };
 	SwapBE(sfHead.numEntries);
@@ -1402,17 +1550,28 @@ void Audio_BuildSequence(Rom* rom, Memfile* dataFile, Memfile* config) {
 	AudioEntry sqEntry = { 0 };
 	u8* seqFlag = NULL;
 	
-	if (!g64.audioOnly)
-		seqFlag = SegmentToVirtual(SEG_CODE, 0xBA77F8 - RELOC_CODE);
+	const char** flagName = Audio_SeqFlagNames(rom);
+	const s32 maxSeq = AUDIO_IS_MM(rom) ? MM_SEQ_MAX - 1 : 0x7E;
+	
+	if (!g64.audioOnly) {
+		seqFlag = Audio_SeqFlagTable(rom);
+		
+		// MM: flags are collected for up to 255 sequences, the first 128 go back into code below
+		if (AUDIO_IS_MM(rom)) {
+			memset(gMM_SeqFlags, 0, sizeof(gMM_SeqFlags));
+			memcpy(gMM_SeqFlags, seqFlag, MM_DBG_SEQ_FLAGS_NUM);
+			seqFlag = gMM_SeqFlags;
+		}
+	}
 	
 	Memfile_Alloc(&memIndexTable, 0x800);
 	Memfile_Alloc(&memLookUpTable, 0x800);
 	Memfile_Alloc(&sequenceMem, MbToBin(1.0));
 	Rom_ItemList(&itemList, "rom/sound/sequence/", SORT_NUMERICAL, LIST_FOLDERS);
 	
-	if (itemList.num - 1 > 0x7E)
+	if (itemList.num - 1 > maxSeq)
 		errr(gLang.rom.err_target_full,
-			gLang.rom.target[LANG_SEQ], shex(itemList.item[itemList.num - 1]), 0x7E);
+			gLang.rom.target[LANG_SEQ], 2, itemList.num - 1, 2, maxSeq);
 	
 	sqHead.numEntries = itemList.num;
 	SwapBE(sqHead.numEntries);
@@ -1477,7 +1636,7 @@ void Audio_BuildSequence(Rom* rom, Memfile* dataFile, Memfile* config) {
 			seqFlag[i] = 0;
 			for (int k = 0; k < flagList.num; k++) {
 				foreach(j, sSeqFlagName) {
-					if (!stricmp(flagList.item[k], sSeqFlagName[j]))
+					if (!stricmp(flagList.item[k], flagName[j]))
 						seqFlag[i] |= (1) << j;
 				}
 			}
@@ -1537,6 +1696,11 @@ void Audio_BuildSequence(Rom* rom, Memfile* dataFile, Memfile* config) {
 	
 	else
 		rom->offset.segment.seqRom = Dma_WriteMemfile(rom, DMA_FIND_FREE, &sequenceMem, false);
+	
+	if (AUDIO_IS_MM(rom) && !g64.audioOnly) {
+		memcpy(Audio_SeqFlagTable(rom), gMM_SeqFlags, MM_DBG_SEQ_FLAGS_NUM);
+		rom->mmSeqNum = itemList.num;
+	}
 	
 	Memfile_Free(&memIndexTable);
 	Memfile_Free(&memLookUpTable);

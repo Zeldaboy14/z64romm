@@ -361,7 +361,14 @@ static void Config_WriteKaleido(Rom* rom, Memfile* config, u32 id, const char* n
 
 Patch gPatch;
 
+static void Patch_InitDir(const char* dir, bool mm);
+
 static void Patch_Init() {
+	Patch_InitDir("patch/", false);
+}
+
+/* OoT reads patch/ (minus patch/mm/), MM reads only patch/mm/ */
+static void Patch_InitDir(const char* dir, bool mm) {
 	List list = List_New();
 	
 	// z64font support: create blank font data files if they don't exist yet
@@ -372,10 +379,14 @@ static void Patch_Init() {
 	}
 	
 	List_SetFilters(&list, CONTAIN_END, ".cfg");
-	List_Walk(&list, "patch/", -1, LIST_FILES | LIST_NO_DOT);
-	gPatch.config.file = calloc(sizeof(struct Memfile) * list.num);
+	if (sys_stat(dir))
+		List_Walk(&list, dir, -1, LIST_FILES | LIST_NO_DOT);
+	gPatch.config.file = calloc(sizeof(struct Memfile) * (list.num + 1));
 	
 	for (int i = 0; i < list.num; i++) {
+		if (!mm && (strstart(list.item[i], "patch/mm/") || strstr(list.item[i], "/mm/")))
+			continue;
+		
 		Memfile* mem = &gPatch.config.file[gPatch.config.num++];
 		char* line;
 		
@@ -402,6 +413,7 @@ static void Patch_Init() {
 	}
 	
 	List_Free(&list);
+	if (mm) return;
 	List_Walk(&list, "rom/lib_code/", -1, LIST_FILES | LIST_NO_DOT);
 	gPatch.bin.file = calloc(sizeof(struct Memfile) * list.num);
 	gPatch.bin.offset = calloc(sizeof(u32) * list.num);
@@ -872,6 +884,21 @@ static s32 Patch_File(Memfile* memDest, const char* dstFile) {
 	delete(section);
 	
 	return isPatched;
+}
+
+/* used by the MM build (mm.c) */
+void Rom_PatchInit(bool mm) {
+	if (mm) Patch_InitDir("patch/mm/", true);
+	else Patch_Init();
+}
+
+s32 Rom_PatchFile(Memfile* mem, const char* file) {
+	return Patch_File(mem, file);
+}
+
+void Rom_PatchFree(void) {
+	Patch_Free();
+	memset(&gPatch, 0, sizeof(gPatch));
 }
 
 // # # # # # # # # # # # # # # # # # # # #
@@ -2407,6 +2434,12 @@ void Rom_New(Rom* rom, const char* romName) {
 	sBaseromSize = rom->file.size;
 	SegmentSet(0x0, rom->file.data);
 	
+	if (MM_IsBaserom(rom->file.data, rom->file.size)) {
+		MM_RomNew(rom);
+		
+		return;
+	}
+	
 	if (strcmp(SegmentToVirtual(0, 0xBCF8F0), "NOT MARIO CLUB VERSION"))
 		warn(gLang.rom.warn_not_oot_mq_debug);
 	else rom->ootDebug = true;
@@ -2549,6 +2582,12 @@ void Rom_Free(Rom* rom) {
 }
 
 void Rom_Dump(Rom* rom) {
+	if (rom->game == GAME_MM_DEBUG) {
+		MM_Dump(rom);
+		
+		return;
+	}
+	
 	Memfile dataFile = Memfile_New();
 	Memfile config = Memfile_New();
 	
@@ -2591,6 +2630,12 @@ void Rom_Dump(Rom* rom) {
 }
 
 void Rom_Build(Rom* rom) {
+	if (rom->game == GAME_MM_DEBUG) {
+		MM_Build(rom);
+		
+		return;
+	}
+	
 	Memfile dataFile = Memfile_New();
 	Memfile config = Memfile_New();
 	

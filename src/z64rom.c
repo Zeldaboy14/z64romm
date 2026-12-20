@@ -1765,8 +1765,8 @@ s32 main(int narg, const char** arg) {
 		sys_mkdir("src/object/");
 		sys_mkdir("src/scene/");
 		
-		// assert minimum z64hdr version
-		{
+		// assert minimum z64hdr version (OoT template only)
+		if (rom->game != GAME_MM_DEBUG) {
 			Memfile z64hdr = Memfile_New();
 			const char *match;
 			unsigned int version = 0;
@@ -1796,6 +1796,13 @@ s32 main(int narg, const char** arg) {
 				Memfile_Free(&z64hdr);
 		}
 		
+		if (rom->game == GAME_MM_DEBUG) {
+			// Majora's Mask: audio + code, all from src/mm/ (lib_user, lib_code, actor, effect, sound, system/state),
+			// output is uncompressed
+			MM_ProjectCheck();
+			Make_SetGameMM();
+			g64.compress = false;
+		}
 		if (!g64.noMake)
 			Make(rom, true);
 		if (g64.compress && !g64.noCache && !g64.makeOnly)

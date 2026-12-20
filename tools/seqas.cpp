@@ -3,6 +3,7 @@
 #include <exception>
 #include <iostream>
 #include <string>
+#include <cstring>
 #include <string_view>
 #include <fstream>
 #include <vector>
@@ -68,7 +69,7 @@ struct Command {
 
 const Command commands[] = {
 	{ { SectionType::Seq, SectionType::Chan, SectionType::Layer }, 0xFF, "end", {} },
-	{ { SectionType::Seq, SectionType::Chan }, 0xFE, "delay1", {} },
+	{ { SectionType::Seq, SectionType::Chan, SectionType::Layer }, 0xFE, "delay1", {} },
 	{ { SectionType::Seq, SectionType::Chan }, 0xFD, "delay", { Arg::var } },
 	{ { SectionType::Seq, SectionType::Chan, SectionType::Layer }, 0xFC, "call", { Arg::addr } },
 	{ { SectionType::Seq, SectionType::Chan, SectionType::Layer }, 0xFB, "jump", { Arg::addr } },
@@ -89,7 +90,9 @@ const Command commands[] = {
 	{ { SectionType::Seq }, 0xDD, "tempo", { Arg::u8 } },
 	{ { SectionType::Seq }, 0xDC, "tempochg", { Arg::s8 } },
 	{ { SectionType::Seq }, 0xDB, "vol", { Arg::u8 } },
-	{ { SectionType::Seq }, 0xDA, "volmode", { Arg::s8 } },
+	{ { SectionType::Seq }, 0xDA, "volmode", { Arg::u8, Arg::s16 } },
+	{ { SectionType::Seq }, 0xD9, "volscale", { Arg::u8 } },
+	{ { SectionType::Seq }, 0xEF, "unk_EF", { Arg::s16, Arg::u8 } },
 	{ { SectionType::Seq }, 0xD7, "initchan", { Arg::u16 } },
 	{ { SectionType::Seq }, 0xD6, "freechan", { Arg::u16 } },
 	{ { SectionType::Seq }, 0xD5, "mutescale", { Arg::s8 } },
@@ -122,12 +125,13 @@ const Command commands[] = {
 	{ { SectionType::Chan }, 0xF0, "freenotelist", {} },
 	{ { SectionType::Chan }, 0xEE, "bendfine", { Arg::s8 } },
 	{ { SectionType::Chan }, 0xED, "gain", { Arg::u8 } },
-	{ { SectionType::Chan }, 0xEB, "fontinstr", {} },
+	{ { SectionType::Chan }, 0xEC, "vibreset", {} },
+	{ { SectionType::Chan }, 0xEB, "fontinstr", { Arg::u8, Arg::u8 } },
 	{ { SectionType::Chan }, 0xEA, "stop", {} },
 	{ { SectionType::Chan }, 0xE9, "notepri", { Arg::u8 } },
     { { SectionType::Chan }, 0xE8, "params", { Arg::u8, Arg::u8, Arg::u8, Arg::s8, Arg::s8, Arg::u8, Arg::u8, Arg::u8 } },  // TODO: Params for E8 to E6
     { { SectionType::Chan }, 0xE7, "ldparams", { Arg::addr } },
-    { { SectionType::Chan }, 0xE6, "samplbook", { Arg::addr } },
+    { { SectionType::Chan }, 0xE6, "samplbook", { Arg::u8 } },
 	{ { SectionType::Chan }, 0xE5, "rvrbidx", { Arg::u8 } },
 	{ { SectionType::Chan }, 0xE4, "dyncall", {} },
 	{ { SectionType::Chan }, 0xE3, "vibdelay", { Arg::u8 } },
@@ -236,6 +240,29 @@ const Command commands[] = {
 	{ { SectionType::Envelope }, 0x83, "goto", { Arg::u16 } },
 	{ { SectionType::Envelope }, 0x84, "restart", {} },
 	{ { SectionType::Buffer }, 0x80, "space", { Arg::u16 } }
+};
+
+// Majora's Mask commands (names follow the MM decomp, include/audio/aseq.h).
+// Their opcodes are unused by OoT, so they are always available; OoT's audio driver does not run them, so
+// using one without --mm / ".mm" prints a warning. The exceptions are channel opcode 0xBD (OoT: randptr,
+// MM: samplestart) and MM's randptr (0xA8): those follow the game, OoT unless --mm / ".mm" is given.
+const Command commandsMM[] = {
+	{ { SectionType::Seq }, 0xC3, "mutechan", { Arg::s16 } },
+
+	{ { SectionType::Chan }, 0xBE, "unk_BE", { Arg::u8 } },
+	{ { SectionType::Chan }, 0xBD, "samplestart", { Arg::u8 } },
+	{ { SectionType::Chan }, 0xA8, "randptr", { Arg::u16, Arg::u16 } }, // OoT: 0xBD
+	{ { SectionType::Chan }, 0xA7, "unk_A7", { Arg::u8 } },
+	{ { SectionType::Chan }, 0xA6, "unk_A6", { Arg::u8, Arg::s16 } },
+	{ { SectionType::Chan }, 0xA5, "unk_A5", {} },
+	{ { SectionType::Chan }, 0xA4, "unk_A4", { Arg::u8 } },
+	{ { SectionType::Chan }, 0xA3, "unk_A3", {} },
+	{ { SectionType::Chan }, 0xA2, "unk_A2", { Arg::s16 } },
+	{ { SectionType::Chan }, 0xA1, "unk_A1", {} },
+	{ { SectionType::Chan }, 0xA0, "unk_A0", { Arg::s16 } },
+
+	{ { SectionType::Layer }, 0xF0, "unk_F0", { Arg::s16 } },
+	{ { SectionType::Layer }, 0xF1, "surroundeffect", { Arg::u8 } },
 };
 
 struct ProcessingState {
@@ -589,6 +616,7 @@ pair<string_view, int32_t> Tokenizer::readLabelWithOffset(const DefineMap& defin
 class Compiler {
 public:
 	Compiler(string_view fontpath);
+	void enableMM();
 	void processFile(istream& is, string_view filename);
 	void applyFixups();
 	void write(ostream& os);
@@ -617,6 +645,18 @@ private:
 	map<string, LabelDescriptor, less<>> labelValues;
 	map<SectionType, map<string_view, Command>> commandMap;
 	DefineMap definedSymbols;
+	bool mm = false;
+	unordered_set<string> mmWarned;
+	static bool isGameDependent(const char* mnemonic) {
+		return !strcmp(mnemonic, "samplestart") || !strcmp(mnemonic, "randptr");
+	}
+	bool isMMOnly(SectionType section, string_view mnemonic) {
+		for (const Command& cmd : commandsMM)
+			if (mnemonic == cmd.mnemonic && !isGameDependent(cmd.mnemonic))
+				for (const SectionType s : cmd.validSections)
+					if (s == section) return true;
+		return false;
+	}
 	vector<ProcessingState*> fileStack;
 	vector<uint8_t> fontIds;
 	SectionType currentSection() { return fileStack.back()->section; }
@@ -668,6 +708,20 @@ Compiler::Compiler(string_view fontpath) : fontpath(fontpath) {
 			commandMap[section][cmd.mnemonic] = cmd;
 		}
 	}
+	// MM commands on opcodes OoT does not use
+	for (const Command& cmd : commandsMM) {
+		if (isGameDependent(cmd.mnemonic)) continue;
+		for (const SectionType section : cmd.validSections)
+			commandMap[section][cmd.mnemonic] = cmd;
+	}
+}
+
+void Compiler::enableMM() {
+	// 0xBD is samplestart in MM, randptr moves to 0xA8
+	mm = true;
+	for (const Command& cmd : commandsMM)
+		for (const SectionType section : cmd.validSections)
+			commandMap[section][cmd.mnemonic] = cmd;
 }
 
 void Compiler::processFile(istream& in, string_view filename) {
@@ -826,7 +880,7 @@ void Compiler::processGlobalMetaCommand(string_view cmd, Tokenizer& tk, string_v
 		string includedFilename;
 		if (!tk.readStringLiteral(&includedFilename))
 			throw ParseError("expected string literal");
-		if (dir[dir.size() - 1] != '/')
+		if (!dir.empty() && dir[dir.size() - 1] != '/')
 			dir += '/';
 		includedFilename = dir + includedFilename;
 		ifstream fin(includedFilename);
@@ -891,6 +945,9 @@ void Compiler::processMetaCommand(string_view cmd, Tokenizer& tk) {
 	} else if (cmd == ".usefont") {
 		assertMetaMode();
 		processUseFont(tk);
+	} else if (cmd == ".mm") {
+		assertMetaMode();
+		enableMM();
 	} else {
 		throw ParseError("unrecognized command: " + string(cmd));
 	}
@@ -993,7 +1050,13 @@ void Compiler::processDataCommand(string_view mnemonic, Tokenizer& tk, int32_t l
 void Compiler::processTrackCommand(string_view mnemonic, Tokenizer& tk, int lineNumber) {
 	auto cmd = commandMap[currentSection()][mnemonic];
 	if (cmd.mnemonic == NULL) {
+		if (!mm && mnemonic == "samplestart")
+			throw ParseError("samplestart is a Majora's Mask command (0xBD is randptr in OoT), add .mm or --mm for MM sequences");
 		throw ParseError("command " + string(mnemonic) + " is invalid for section " + SectionName.at(currentSection()));
+	}
+	if (!mm && isMMOnly(currentSection(), mnemonic) && !mmWarned.count(string(mnemonic))) {
+		mmWarned.insert(string(mnemonic));
+		warn(string(mnemonic) + " is a Majora's Mask command, OoT's audio driver does not support it");
 	}
 	size_t firstInd = output.size();
 	output.push_back(cmd.opcode);
@@ -1169,6 +1232,7 @@ int main(int argc, char** argv) {
 
 	bool printHelp = false;
 	bool printFonts = false;
+	bool mm = false;
 	ElfOptions elf;
 	char optParams = '\0';
 	string fontpath;
@@ -1225,6 +1289,8 @@ int main(int argc, char** argv) {
 			printFonts = true;
 		} else if (arg == "--font-path") {
 			optParams = 'f';
+		} else if (arg == "--mm") {
+			mm = true;
 		} else if (arg == "--elf") {
 			optParams = 'e';
 		} else if (!arg.empty() && arg[0] == '-') {
@@ -1241,12 +1307,14 @@ int main(int argc, char** argv) {
 	}
 
 	if (printHelp || positionalArgs.size() != 2) {
-		cerr << "Usage: " << argv[0] << " [--elf <big/little> <bits> <target>] [--print-fonts] [--font-path <path>] infile.mus outfile.bin" << endl;
+		cerr << "Usage: " << argv[0] << " [--elf <big/little> <bits> <target>] [--mm] [--print-fonts] [--font-path <path>] infile.mus outfile.bin" << endl;
 		return 1;
 	}
 
 	string filename = positionalArgs[0];
 	Compiler c(fontpath);
+	if (mm)
+		c.enableMM();
 	ifstream fin;
 	istream* is;
 	bool loaded;
