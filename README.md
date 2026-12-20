@@ -43,7 +43,7 @@ Sequence Assembler (seqas) by [Zelda Reverse Engineering Team](https://zelda64.d
 ## Cloning the repo
 
 ```bash
-git clone --recurse-submodules https://github.com/Zeldaboy14/z64romm/z64rom.git
+git clone --recurse-submodules https://github.com/Zeldaboy14/z64romm
 ```
 
 ## Compiling for Win32
