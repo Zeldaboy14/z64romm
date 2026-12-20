@@ -9,7 +9,7 @@
 	url = https://github.com/z64tools/z64playas
 [submodule "tools/n64log"]
 	path = tools/n64log
-	url = https://github.com/Dragorn421/IS64-logging.git
+	url = https://github.com/Dragorn421/IS64-logging
 [submodule "tools/z64convert"]
 	path = tools/z64convert
 	url = https://github.com/z64dev/z64convert
