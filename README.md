@@ -1,6 +1,6 @@
 # z64rom
 
-### [Download z64rom here!](https://github.com/z64utils/z64rom/releases)
+### [Download z64rom here!](https://github.com/Zeldaboy14/z64romm/releases)
 
 ### Read the documentation [here](https://github.com/z64utils/z64rom/wiki)!
 
